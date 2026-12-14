@@ -87,6 +87,33 @@ class _HostsScreenState extends State<HostsScreen> {
   }
 
   Future<void> _deleteHost(Host host) async {
+    // Si otro host salta a través de este, se quedaría sin camino
+    final users = _hosts
+        .where((h) => h.jumpHostId == host.id)
+        .map((h) => h.name)
+        .toList();
+    if (users.isNotEmpty) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: kCard,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Text(tr('Host in use'),
+              style: const TextStyle(color: kTextPri, fontSize: 16)),
+          content: Text(
+              '${tr('These hosts connect through it; change them first:')}\n\n• ${users.join('\n• ')}',
+              style: const TextStyle(color: kTextSec)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(tr('Close'), style: const TextStyle(color: kAccent)),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(

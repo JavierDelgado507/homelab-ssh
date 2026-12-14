@@ -203,6 +203,14 @@ class TerminalScreenState extends State<TerminalScreen>
     };
 
     _terminal.onOutput = (data) {
+      // Texto de varias líneas que llega del teclado = un pegado (portapapeles
+      // de Gboard). Las teclas nunca mandan saltos dentro de un trozo largo.
+      if (data.length > 2 &&
+          !data.startsWith('\x1b') &&
+          (data.contains('\n') || data.contains('\r'))) {
+        _pasteText(data);
+        return;
+      }
       if (data.length == 1) {
         if (_ctrlActive) {
           _clearLineBuf();
@@ -227,8 +235,8 @@ class TerminalScreenState extends State<TerminalScreen>
       _sendRaw(data);
     };
 
-    if (_cmdHistory == null) {
-      StorageService.getCmdHistory().then((h) => _cmdHistory ??= h);
+    if (StorageService.cmdHistoryCache == null) {
+      StorageService.getCmdHistory().then((h) => StorageService.cmdHistoryCache ??= h);
     }
 
     if (_fontSizeCache != null) {
@@ -247,7 +255,7 @@ class TerminalScreenState extends State<TerminalScreen>
   }
 
   // ── Autocompletado: historial de comandos + línea en curso ──────────────────
-  static List<String>? _cmdHistory; // compartido entre pestañas
+  // Historial compartido entre pestañas: la caché vive en StorageService
   final StringBuffer _lineBuf = StringBuffer();
   List<String> _suggestions = [];
 
@@ -297,13 +305,75 @@ class TerminalScreenState extends State<TerminalScreen>
 
   void _commitLine() {
     final typed = _lineBuf.toString().trim();
-    final cmd = _screenCommand() ?? typed;
+    final shown = _screenCommand();
+    final cmd = shown ?? typed;
     _clearLineBuf();
     if (cmd.isEmpty) return;
     _trackJump(cmd);
-    if (typed.isEmpty) return; // al historial solo lo tecleado de verdad
+    // Al historial SOLO lo que se ve tras un prompt: así nunca entran las
+    // contraseñas (sudo, su, ssh… no las muestran y su línea no es un prompt).
+    if (shown == null) return;
+    // Si el eco aún no ha llegado (tecleo rápido), lo tecleado completa lo visto
+    final entry = typed.startsWith(shown) ? typed : shown;
+    _addHistory(entry);
+  }
+
+  // ── Pegar ──────────────────────────────────────────────────────────────────
+  // Con varias líneas se pide confirmación (antes cada línea se ejecutaba al
+  // llegar) y, si la shell lo admite (bracketed paste, ESC[?2004h), se manda
+  // como un bloque: la shell lo deja en la línea sin ejecutar nada.
+  Future<void> _pasteText(String text) async {
+    final t = text.replaceAll('\r\n', '\r').replaceAll('\n', '\r');
+    final body = t.endsWith('\r') ? t.substring(0, t.length - 1) : t;
+    if (body.contains('\r') && !_terminal.isUsingAltBuffer) {
+      final lines = body.split('\r');
+      final preview = lines.take(8).join('\n') +
+          (lines.length > 8 ? '\n…' : '');
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: kCard,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Text(
+              Tr.es
+                  ? '¿Pegar ${lines.length} líneas?'
+                  : 'Paste ${lines.length} lines?',
+              style: const TextStyle(color: kTextPri, fontSize: 16)),
+          content: SingleChildScrollView(
+            child: Text(preview,
+                style: const TextStyle(
+                    color: kTextSec, fontSize: 12, fontFamily: 'JetBrainsMono')),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(tr('Cancel'), style: const TextStyle(color: kTextSec)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(tr('Paste'), style: const TextStyle(color: kAccent)),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) {
+        _refocus();
+        return;
+      }
+    }
+    _clearLineBuf();
+    if (_terminal.bracketedPasteMode) {
+      _sendRaw('\x1b[200~$t\x1b[201~');
+    } else {
+      _sendRaw(t);
+    }
+    _refocus();
+  }
+
+  void _addHistory(String cmd) {
     if (cmd.length < 3) return;
-    final h = _cmdHistory ??= [];
+    final h = StorageService.cmdHistoryCache ??= [];
     h.remove(cmd);
     h.insert(0, cmd);
     if (h.length > 200) h.removeRange(200, h.length);
@@ -333,7 +403,7 @@ class TerminalScreenState extends State<TerminalScreen>
     final prefix = _lineBuf.toString();
     final out = <String>[];
     if (prefix.trim().length >= 2) {
-      for (final c in _cmdHistory ?? const <String>[]) {
+      for (final c in StorageService.cmdHistoryCache ?? const <String>[]) {
         if (c.startsWith(prefix) && c != prefix) {
           out.add(c);
           if (out.length >= 6) break;
@@ -509,7 +579,8 @@ class TerminalScreenState extends State<TerminalScreen>
     } catch (e) {
       _writeInfo('\r\n[${humanizeSshError(e)}]\r\n');
       final msg = e.toString().toLowerCase();
-      final authFail = msg.contains('auth') || msg.contains('hostkey');
+      final authFail = msg.contains('auth') || msg.contains('hostkey') ||
+          e is JumpHostMissing;
       _setStatus(false, authFail ? tr('Authentication failed') : 'Error');
       // Con fallo de auth o huella rechazada no tiene sentido reintentar solo
       if (!authFail) _scheduleReconnect();
@@ -1552,7 +1623,7 @@ class TerminalScreenState extends State<TerminalScreen>
       deleteDetection: true,
       onSecondaryTapDown: (_, __) {
         Clipboard.getData('text/plain').then((data) {
-          if (data?.text != null) _sendRaw(data!.text!);
+          if (data?.text != null) _pasteText(data!.text!);
         });
       },
     ),

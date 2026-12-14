@@ -253,6 +253,17 @@ class _KeysScreenState extends State<KeysScreen> {
   }
 
   Future<void> _deleteKey(SshKey key) async {
+    // Una clave en uso dejaría esos hosts con «SSH key not found»
+    final users = (await StorageService.getHosts())
+        .where((h) => h.authType == 'key' && h.keyId == key.id)
+        .map((h) => h.name)
+        .toList();
+    if (users.isNotEmpty) {
+      if (!mounted) return;
+      await _inUseDialog(users);
+      return;
+    }
+    if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
@@ -282,6 +293,26 @@ class _KeysScreenState extends State<KeysScreen> {
       _load();
     }
   }
+
+  Future<void> _inUseDialog(List<String> users) => showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: kCard,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Text(tr('Key in use'),
+              style: const TextStyle(color: kTextPri, fontSize: 16)),
+          content: Text(
+              '${tr('These hosts use it; change them first:')}\n\n• ${users.join('\n• ')}',
+              style: const TextStyle(color: kTextSec)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(tr('Close'), style: const TextStyle(color: kAccent)),
+            ),
+          ],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {

@@ -84,6 +84,14 @@ class StorageService {
       _storage.delete(key: 'kp_$keyId');
 
   // ── Historial de comandos (para el autocompletado del terminal) ────────────
+  /// Caché en memoria compartida por todas las pestañas del terminal
+  static List<String>? cmdHistoryCache;
+
+  static Future<void> clearCmdHistory() async {
+    cmdHistoryCache = [];
+    await _storage.delete(key: 'cmd_history');
+  }
+
   static Future<List<String>> getCmdHistory() async {
     final raw = await _storage.read(key: 'cmd_history');
     if (raw == null) return [];

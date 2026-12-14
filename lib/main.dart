@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:local_auth/error_codes.dart' as auth_error;
 import 'screens/hosts_screen.dart';
 import 'screens/keys_screen.dart';
 import 'screens/settings_screen.dart';
@@ -186,9 +187,19 @@ class _AppLockGateState extends State<AppLockGate>
         options: const AuthenticationOptions(stickyAuth: true),
       );
       if (ok && mounted) setState(() => _locked = false);
+    } on PlatformException catch (e) {
+      // Solo se abre sola si el móvil NO tiene biometría ni PIN configurados
+      // (si no, quedarías fuera para siempre). Antes cualquier error abría,
+      // incluido «bloqueado por demasiados intentos»: fallar a propósito
+      // saltaba el candado. Con otros errores se queda cerrada y el botón
+      // «Desbloquear» permite reintentar.
+      if ({auth_error.notAvailable, auth_error.notEnrolled,
+              auth_error.passcodeNotSet}
+          .contains(e.code)) {
+        if (mounted) setState(() => _locked = false);
+      }
     } catch (_) {
-      // Sin biometría disponible (p. ej. tras un restore): no dejar fuera
-      if (mounted) setState(() => _locked = false);
+      // Error inesperado: seguir bloqueada
     }
   }
 

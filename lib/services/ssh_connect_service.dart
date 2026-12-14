@@ -10,6 +10,7 @@ import 'storage_service.dart';
 
 /// Traduce las excepciones típicas de una conexión SSH a un mensaje claro.
 String humanizeSshError(Object e) {
+  if (e is JumpHostMissing) return e.toString();
   final msg = e.toString();
   final low = msg.toLowerCase();
   if (low.contains('timed out') || low.contains('timeout')) {
@@ -31,6 +32,14 @@ String humanizeSshError(Object e) {
     return tr('Authentication failed (wrong password or key)');
   }
   return msg.replaceFirst(RegExp(r'^\w*Exception:? ?'), '');
+}
+
+/// El host de salto configurado ya no existe (no tiene sentido reintentar).
+class JumpHostMissing implements Exception {
+  const JumpHostMissing();
+  @override
+  String toString() =>
+      tr('The jump host of this host no longer exists. Edit it.');
 }
 
 /// Pregunta al usuario qué hacer cuando la huella guardada no coincide.
@@ -95,8 +104,8 @@ class SshConnectService {
     }
     final idx = all.indexWhere((x) => x.id == jumpId);
     if (idx < 0) {
-      return SSHSocket.connect(h.hostname, h.port,
-          timeout: const Duration(seconds: 8));
+      // Antes conectaba directo sin avisar: mejor fallar con un mensaje claro
+      throw const JumpHostMissing();
     }
     final jump = all[idx];
     visited.add(jump.id);

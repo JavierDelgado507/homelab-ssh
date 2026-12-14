@@ -39,6 +39,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  Future<void> _clearHistory() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kCard,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Text(tr('Clear command history'),
+            style: const TextStyle(color: kTextPri, fontSize: 16)),
+        content: Text(
+            tr('Older versions could save passwords typed at a prompt (sudo, ssh…) as commands. Clearing removes them.'),
+            style: const TextStyle(color: kTextSec)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(tr('Cancel'), style: const TextStyle(color: kTextSec)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(tr('Delete'), style: const TextStyle(color: kError)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await StorageService.clearCmdHistory();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('Command history cleared'))));
+  }
+
   Future<void> _pickTheme() async {
     final sel = await showDialog<String>(
       context: context,
@@ -352,6 +382,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             tr('Known host keys (trust on first use)'),
             () => Navigator.push(context,
                 MaterialPageRoute(builder: (_) => const HostkeysScreen())),
+          ),
+          _tile(
+            Icons.history,
+            kError,
+            tr('Clear command history'),
+            tr('Forget the autocomplete suggestions'),
+            _clearHistory,
           ),
           _tile(
             Icons.translate,

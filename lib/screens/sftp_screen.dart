@@ -8,7 +8,6 @@ import 'package:path_provider/path_provider.dart';
 import '../main.dart';
 import '../models/host.dart';
 import '../services/i18n.dart';
-import '../services/i18n.dart';
 import '../services/ssh_connect_service.dart';
 
 /// Explorador SFTP. Se puede abrir de dos formas:
@@ -33,6 +32,10 @@ class _SftpScreenState extends State<SftpScreen> {
   String? _error;
   final List<String> _pathStack = ['/'];
   bool _initialized = false;
+  Set<String> _linkDirs = {}; // enlaces simbólicos que apuntan a carpetas
+
+  bool _isDir(SftpName i) =>
+      i.attr.isDirectory || _linkDirs.contains(i.filename);
 
   @override
   void initState() {
@@ -76,13 +79,32 @@ class _SftpScreenState extends State<SftpScreen> {
     setState(() { _loading = true; _error = null; });
     try {
       final items = await _sftp.listdir(path);
+      // Enlaces simbólicos: listdir no los sigue (/bin, /lib, muchos de
+      // /mnt…) y no se podía entrar. Se mira a dónde apuntan (stat sí sigue
+      // el enlace); un enlace roto o sin permiso se queda como fichero.
+      final base = path == '/' ? '' : path;
+      final links = items
+          .where((i) => i.attr.isSymbolicLink && i.filename != '..')
+          .take(300)
+          .toList();
+      final linkDirs = <String>{};
+      await Future.wait(links.map((i) async {
+        try {
+          final st = await _sftp.stat('$base/${i.filename}');
+          if (st.isDirectory) linkDirs.add(i.filename);
+        } catch (_) {}
+      }));
+      bool dir(SftpName i) =>
+          i.attr.isDirectory || linkDirs.contains(i.filename);
       items.sort((a, b) {
-        if (a.attr.isDirectory != b.attr.isDirectory) {
-          return a.attr.isDirectory ? -1 : 1;
+        if (dir(a) != dir(b)) {
+          return dir(a) ? -1 : 1;
         }
         return a.filename.compareTo(b.filename);
       });
+      if (!mounted) return;
       setState(() {
+        _linkDirs = linkDirs;
         _currentPath = path;
         _items = items.where((i) => i.filename != '.').toList();
         _loading = false;
@@ -93,7 +115,7 @@ class _SftpScreenState extends State<SftpScreen> {
   }
 
   void _navigate(SftpName item) {
-    if (!item.attr.isDirectory) return;
+    if (!_isDir(item)) return;
     if (item.filename == '..') {
       if (_pathStack.length > 1) {
         _pathStack.removeLast();
@@ -362,13 +384,13 @@ class _SftpScreenState extends State<SftpScreen> {
               leading: Icon(_iconFor(item), color: _colorFor(item), size: 20),
               title: Text(item.filename,
                   style: const TextStyle(color: kTextPri, fontSize: 14)),
-              subtitle: item.attr.isDirectory
+              subtitle: _isDir(item)
                   ? null
                   : Text(_formatSize(item.attr.size),
                       style: const TextStyle(color: kTextSec, fontSize: 11)),
             ),
             const Divider(height: 1, color: kDivider),
-            if (!item.attr.isDirectory)
+            if (!_isDir(item))
               ListTile(
                 leading: const Icon(Icons.download_outlined,
                     color: kAccent, size: 20),
@@ -414,7 +436,9 @@ class _SftpScreenState extends State<SftpScreen> {
   }
 
   IconData _iconFor(SftpName item) {
-    if (item.attr.isDirectory) return Icons.folder;
+    if (_isDir(item)) {
+      return item.attr.isSymbolicLink ? Icons.folder_special_outlined : Icons.folder;
+    }
     final ext = item.filename.split('.').last.toLowerCase();
     switch (ext) {
       case 'txt': case 'log': case 'conf': case 'yml': case 'yaml':
@@ -430,7 +454,7 @@ class _SftpScreenState extends State<SftpScreen> {
   }
 
   Color _colorFor(SftpName item) {
-    if (item.attr.isDirectory) return const Color(0xFFFFD93D);
+    if (_isDir(item)) return const Color(0xFFFFD93D);
     final ext = item.filename.split('.').last.toLowerCase();
     if (['sh', 'py', 'js', 'ts', 'rb'].contains(ext)) return kAccent2;
     if (['zip', 'tar', 'gz'].contains(ext)) return kAccent;
@@ -515,7 +539,7 @@ class _SftpScreenState extends State<SftpScreen> {
                   itemCount: _items.length,
                   itemBuilder: (_, i) {
                     final item = _items[i];
-                    final isDir = item.attr.isDirectory;
+                    final isDir = _isDir(item);
                     final color = _colorFor(item);
                     return Material(
                       color: Colors.transparent,

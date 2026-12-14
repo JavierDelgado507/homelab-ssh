@@ -215,4 +215,15 @@ const _es = <String, String>{
   'Homelab SSH is locked': 'Homelab SSH está bloqueada',
   'Unlock': 'Desbloquear',
   'Unlock Homelab SSH': 'Desbloquear Homelab SSH',
+  'Clear command history': 'Borrar historial de comandos',
+  'Forget the autocomplete suggestions': 'Olvidar las sugerencias de autocompletado',
+  'Older versions could save passwords typed at a prompt (sudo, ssh…) as commands. Clearing removes them.':
+      'Las versiones anteriores podían guardar como orden las contraseñas escritas en sudo, ssh… Al borrarlo desaparecen.',
+  'Command history cleared': 'Historial borrado',
+  'Paste': 'Pegar',
+  'Key in use': 'Clave en uso',
+  'These hosts use it; change them first:': 'La usan estos hosts; cámbialos antes:',
+  'Host in use': 'Host en uso',
+  'These hosts connect through it; change them first:': 'Estos hosts saltan a través de él; cámbialos antes:',
+  'The jump host of this host no longer exists. Edit it.': 'El host de salto de este host ya no existe. Edítalo.',
 };
