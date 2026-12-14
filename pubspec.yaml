@@ -1,6 +1,6 @@
 name: homelab_ssh
 description: Cliente SSH personal para homelab
-version: 6.16.4+76
+version: 6.17.0+77
 publish_to: 'none'
 
 environment:

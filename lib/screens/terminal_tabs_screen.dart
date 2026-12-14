@@ -4,6 +4,7 @@ import '../models/host.dart';
 import '../services/i18n.dart';
 import '../services/storage_service.dart';
 import '../services/term_themes.dart';
+import '../services/notify_service.dart';
 import 'terminal_screen.dart';
 
 // Host especial para el shell local del dispositivo
@@ -18,6 +19,8 @@ final kLocalHost = Host(
 
 // Datos de una pestaña abierta
 class TerminalTab {
+  static int _seq = 0;
+  final String id = 'tab${_seq++}'; // para los avisos (volver a esta pestaña)
   final Host host;
   final GlobalKey<TerminalScreenState> key;
   bool connected;
@@ -33,7 +36,19 @@ class TerminalTab {
 /// para que sobrevivan al volver al menú principal: la raíz mantiene montada
 /// TerminalTabsScreen aunque no se vea.
 class TabsHub extends ChangeNotifier {
-  TabsHub._();
+  TabsHub._() {
+    NotifyService.onOpenTab = focusTab;
+  }
+
+  /// Desde una notificación: traer al frente la pestaña que avisó
+  void focusTab(String id) {
+    final i = tabs.indexWhere((t) => t.id == id);
+    if (i < 0) return;
+    active = i;
+    showing = true;
+    notifyListeners();
+  }
+
   static final instance = TabsHub._();
 
   final tabs = <TerminalTab>[];
@@ -313,6 +328,7 @@ class _TerminalTabsScreenState extends State<TerminalTabsScreen> {
                 return TerminalScreen(
                   key: tab.key,
                   host: tab.host,
+                  tabId: tab.id,
                   showAppBar: false,
                   active: _hub.showing && i == _active,
                   onStatusChanged: (connected, label) {

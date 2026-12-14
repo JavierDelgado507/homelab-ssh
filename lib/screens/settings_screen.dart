@@ -14,6 +14,7 @@ import '../services/update_service.dart';
 import '../services/term_themes.dart';
 import '../services/backup_service.dart';
 import '../services/storage_service.dart';
+import '../services/notify_service.dart';
 import 'hostkeys_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -26,6 +27,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _appLock = false;
   bool _hideRecents = false;
+  bool _alerts = NotifyService.enabled;
 
   @override
   void initState() {
@@ -41,6 +43,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _snack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _setAlerts(bool on) async {
+    NotifyService.enabled = on;
+    await StorageService.setTermAlerts(on);
+    if (mounted) setState(() => _alerts = on);
   }
 
   Future<void> _setHideRecents(bool on) async {
@@ -368,6 +376,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: _appLock,
               activeColor: kAccent,
               onChanged: _toggleAppLock,
+            ),
+          ),
+          _tile(
+            Icons.notifications_active_outlined,
+            kAccent,
+            tr('Terminal alerts'),
+            tr('Notify when a session rings the bell or sends a notification (e.g. Claude Code) and you are not looking'),
+            () => _setAlerts(!_alerts),
+            trailing: Switch(
+              value: _alerts,
+              activeColor: kAccent,
+              onChanged: _setAlerts,
             ),
           ),
           _tile(

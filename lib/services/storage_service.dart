@@ -147,6 +147,23 @@ class StorageService {
     } catch (_) {}
   }
 
+  // ── Avisos del terminal (campanita / OSC 9) en segundo plano ─────────────
+  static Future<bool> getTermAlerts() async =>
+      (await _storage.read(key: 'term_alerts')) != '0'; // activado por defecto
+
+  static Future<void> setTermAlerts(bool on) =>
+      _storage.write(key: 'term_alerts', value: on ? '1' : '0');
+
+  // ── Favoritos del SFTP (por máquina) ───────────────────────────────────────
+  static Future<List<String>> getSftpFavs(String machine) async {
+    final raw = await _storage.read(key: 'sftp_favs_$machine');
+    if (raw == null) return [];
+    return (jsonDecode(raw) as List).cast<String>();
+  }
+
+  static Future<void> saveSftpFavs(String machine, List<String> favs) =>
+      _storage.write(key: 'sftp_favs_$machine', value: jsonEncode(favs));
+
   // ── Volcado completo (para exportar/importar copias de seguridad) ──────────
   static Future<Map<String, String>> dumpAll() => _storage.readAll();
 

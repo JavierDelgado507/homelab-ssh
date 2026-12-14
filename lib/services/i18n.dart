@@ -234,4 +234,27 @@ const _es = <String, String>{
   'Hide in recent apps': 'Ocultar en apps recientes',
   'Blank preview in the app switcher; also blocks screenshots':
       'Miniatura en blanco en la multitarea; también impide capturas',
+  'Terminal alerts': 'Avisos del terminal',
+  'Notify when a session rings the bell or sends a notification (e.g. Claude Code) and you are not looking':
+      'Notificar cuando una sesión toca la campanita o manda un aviso (p. ej. Claude Code) y no la estás mirando',
+  'Containers and VMs': 'Contenedores y VMs',
+  'Open terminal': 'Abrir terminal',
+  'Start': 'Arrancar',
+  'Shut down': 'Apagar',
+  'Reboot': 'Reiniciar',
+  'Could not read the list (is this a Proxmox host and the user root?)':
+      'No se pudo leer la lista (¿es un host Proxmox y el usuario es root?)',
+  'Go to path': 'Ir a una ruta',
+  'Go': 'Ir',
+  'Favorites': 'Favoritos',
+  'Add this folder': 'Añadir esta carpeta',
+  'Remove this folder': 'Quitar esta carpeta',
+  'Added to favorites': 'Añadida a favoritos',
+  'Removed from favorites': 'Quitada de favoritos',
+  'File too large to edit here (max 1 MB)': 'Fichero demasiado grande para editarlo aquí (máx. 1 MB)',
+  'This looks like a binary file': 'Parece un fichero binario',
+  'Not valid UTF-8 text': 'No es texto UTF-8 válido',
+  'Could not save': 'No se pudo guardar',
+  'Unsaved changes': 'Cambios sin guardar',
+  'Discard': 'Descartar',
 };

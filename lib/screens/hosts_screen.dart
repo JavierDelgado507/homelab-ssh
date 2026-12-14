@@ -12,6 +12,7 @@ import 'add_host_screen.dart';
 import 'discover_screen.dart';
 import 'sftp_screen.dart';
 import 'terminal_tabs_screen.dart' show TabsHub, kLocalHost;
+import 'proxmox_screen.dart';
 
 // Colores de icono por host (rota por índice)
 const _iconColors = [
@@ -634,10 +635,27 @@ class _HostsScreenState extends State<HostsScreen> {
                             builder: (_) => SftpScreen(host: host)),
                       );
                     }
+                    if (v == 'proxmox') {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => ProxmoxScreen(host: host)),
+                      );
+                    }
                     if (v == 'duplicate') _duplicateHost(host);
                     if (v == 'delete') _deleteHost(host);
                   },
                   itemBuilder: (_) => [
+                    if (host.osId == 'proxmox')
+                      PopupMenuItem(
+                        value: 'proxmox',
+                        child: Row(children: [
+                          Icon(Icons.dns_outlined, size: 18, color: kAccent),
+                          SizedBox(width: 10),
+                          Text(tr('Containers and VMs'),
+                              style: TextStyle(color: kTextPri)),
+                        ]),
+                      ),
                     PopupMenuItem(
                       value: 'sftp',
                       child: Row(children: [

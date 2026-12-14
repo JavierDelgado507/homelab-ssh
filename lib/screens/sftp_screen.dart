@@ -9,6 +9,8 @@ import '../main.dart';
 import '../models/host.dart';
 import '../services/i18n.dart';
 import '../services/ssh_connect_service.dart';
+import '../services/storage_service.dart';
+import 'sftp_editor_screen.dart';
 
 /// Explorador SFTP. Se puede abrir de dos formas:
 /// - con [client]: reutiliza la sesión SSH de un terminal ya conectado
@@ -16,7 +18,9 @@ import '../services/ssh_connect_service.dart';
 class SftpScreen extends StatefulWidget {
   final SSHClient? client;
   final Host? host;
-  const SftpScreen({super.key, this.client, this.host})
+  /// Máquina para los favoritos cuando se abre con [client] (desde un terminal)
+  final String? favKey;
+  const SftpScreen({super.key, this.client, this.host, this.favKey})
       : assert(client != null || host != null);
 
   @override
@@ -133,6 +137,138 @@ class _SftpScreenState extends State<SftpScreen> {
         : '$_currentPath/${item.filename}';
     _pathStack.add(newPath);
     _listDir(newPath);
+  }
+
+  // ── Ir a una ruta y favoritos ──────────────────────────────────────────────
+  String get _favMachine =>
+      widget.host?.hostname ?? widget.favKey ?? 'default';
+
+  /// Va a [path] dejando la pila de «atrás» con sus carpetas padre
+  Future<void> _goTo(String path) async {
+    var p = path.trim();
+    if (p.isEmpty) return;
+    if (!p.startsWith('/')) {
+      p = _currentPath == '/' ? '/$p' : '$_currentPath/$p';
+    }
+    final parts = p.split('/').where((x) => x.isNotEmpty && x != '.').toList();
+    final norm = <String>[];
+    for (final x in parts) {
+      if (x == '..') {
+        if (norm.isNotEmpty) norm.removeLast();
+      } else {
+        norm.add(x);
+      }
+    }
+    final stack = ['/'];
+    for (var i = 0; i < norm.length; i++) {
+      stack.add('/${norm.sublist(0, i + 1).join('/')}');
+    }
+    final prevStack = List<String>.from(_pathStack);
+    _pathStack
+      ..clear()
+      ..addAll(stack);
+    await _listDir(stack.last);
+    if (_error != null) {
+      // No existe o sin permiso: volver a donde se estaba
+      _snack(_error!, error: true);
+      _pathStack
+        ..clear()
+        ..addAll(prevStack);
+      await _listDir(prevStack.last);
+    }
+  }
+
+  Future<void> _askGoTo() async {
+    final ctrl = TextEditingController(text: _currentPath);
+    final path = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kCard,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Text(tr('Go to path'),
+            style: const TextStyle(color: kTextPri, fontSize: 16)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          autocorrect: false,
+          style: const TextStyle(color: kTextPri, fontFamily: 'JetBrainsMono'),
+          decoration: const InputDecoration(hintText: '/tankSSD/apps'),
+          onSubmitted: (v) => Navigator.pop(ctx, v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(tr('Cancel'), style: const TextStyle(color: kTextSec)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            child: Text(tr('Go'), style: const TextStyle(color: kAccent)),
+          ),
+        ],
+      ),
+    );
+    if (path != null) await _goTo(path);
+  }
+
+  Future<void> _favorites() async {
+    final favs = await StorageService.getSftpFavs(_favMachine);
+    if (!mounted) return;
+    final here = _currentPath;
+    final isFav = favs.contains(here);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: kSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              leading: Icon(isFav ? Icons.star : Icons.star_border,
+                  color: kAccent),
+              title: Text(
+                  isFav ? tr('Remove this folder') : tr('Add this folder'),
+                  style: const TextStyle(color: kTextPri)),
+              subtitle: Text(here,
+                  style: const TextStyle(color: kTextSec, fontSize: 12)),
+              onTap: () async {
+                Navigator.pop(ctx);
+                isFav ? favs.remove(here) : favs.add(here);
+                favs.sort();
+                await StorageService.saveSftpFavs(_favMachine, favs);
+                _snack(isFav ? tr('Removed from favorites') : tr('Added to favorites'));
+              },
+            ),
+            if (favs.isNotEmpty) const Divider(height: 1, color: kDivider),
+            for (final f in favs)
+              ListTile(
+                leading: const Icon(Icons.folder, color: Color(0xFFFFD93D)),
+                title: Text(f,
+                    style: const TextStyle(
+                        color: kTextPri, fontFamily: 'JetBrainsMono',
+                        fontSize: 13)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _goTo(f);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _edit(SftpName item) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SftpEditorScreen(
+            sftp: _sftp, path: _remotePath(item.filename)),
+      ),
+    );
+    if (mounted) _listDir(_currentPath);
   }
 
   String _remotePath(String filename) =>
@@ -481,6 +617,16 @@ class _SftpScreenState extends State<SftpScreen> {
                       style: const TextStyle(color: kTextSec, fontSize: 11)),
             ),
             const Divider(height: 1, color: kDivider),
+            if (!_isDir(item) &&
+                (item.attr.size ?? 0) <= SftpEditorScreen.maxBytes)
+              ListTile(
+                leading: const Icon(Icons.edit_note, color: kAccent, size: 20),
+                title: Text(tr('Edit'), style: const TextStyle(color: kTextPri)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _edit(item);
+                },
+              ),
             if (!_isDir(item))
               ListTile(
                 leading: const Icon(Icons.download_outlined,
@@ -575,14 +721,29 @@ class _SftpScreenState extends State<SftpScreen> {
                     ? 'SFTP — ${widget.host!.name}'
                     : 'SFTP',
                 style: const TextStyle(fontSize: 16)),
-            Text(
-              _currentPath,
-              style: const TextStyle(fontSize: 11, color: kTextSec),
-              overflow: TextOverflow.ellipsis,
+            // Tocar la ruta = escribir otra
+            GestureDetector(
+              onTap: _initialized ? _askGoTo : null,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Flexible(
+                  child: Text(
+                    _currentPath,
+                    style: const TextStyle(fontSize: 11, color: kTextSec),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                const Icon(Icons.edit, size: 11, color: kTextSec),
+              ]),
             ),
           ],
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.star_border, color: kTextSec),
+            tooltip: tr('Favorites'),
+            onPressed: _initialized ? _favorites : null,
+          ),
           IconButton(
             icon: const Icon(Icons.create_new_folder_outlined, color: kTextSec),
             tooltip: tr('New folder'),

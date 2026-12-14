@@ -16,11 +16,13 @@ import 'package:url_launcher/url_launcher.dart';
 import '../services/ssh_connect_service.dart';
 import '../services/term_themes.dart';
 import '../services/storage_service.dart';
+import '../services/notify_service.dart';
 import '../services/ssh_keepalive_service.dart';
 import '../services/jump_tracker.dart';
 import 'terminal/term_keys.dart';
 import '../services/url_finder.dart';
 import 'sftp_screen.dart';
+import '../services/lxc_sftp.dart';
 import 'terminal_tabs_screen.dart' show TabsHub;
 import 'snippets_screen.dart';
 
@@ -33,6 +35,8 @@ class TerminalScreen extends StatefulWidget {
   final void Function(bool connected, String label)? onStatusChanged;
   // false → pestaña oculta: la salida se procesa en tandas lentas
   final bool active;
+  // Pestaña a la que pertenece (para los avisos); null fuera de las pestañas
+  final String? tabId;
 
   const TerminalScreen({
     super.key,
@@ -40,6 +44,7 @@ class TerminalScreen extends StatefulWidget {
     this.showAppBar = true,
     this.onStatusChanged,
     this.active = true,
+    this.tabId,
   });
 
   @override
@@ -199,6 +204,19 @@ class TerminalScreenState extends State<TerminalScreen>
         _cols = w; _rows = h;
         _session?.resizeTerminal(w, h);
         _localPty?.resize(h, w); // Pty: rows primero, luego cols
+      }
+    };
+
+    // Avisos: campanita, OSC 9 (iTerm2/Claude Code) y OSC 777;notify (rxvt)
+    _terminal.onBell = () => _attention(null);
+    _terminal.onPrivateOSC = (code, args) {
+      if (code == '9' && args.isNotEmpty && args[0] != '4') {
+        // OSC 9;4;… es la barra de progreso de ConEmu, no un aviso
+        _attention(args.join(';'));
+      } else if (code == '777' && args.isNotEmpty && args[0] == 'notify') {
+        final title = args.length > 1 ? args[1] : '';
+        final body = args.length > 2 ? args.sublist(2).join(';') : '';
+        _attention([title, body].where((x) => x.isNotEmpty).join(': '));
       }
     };
 
@@ -457,6 +475,11 @@ class TerminalScreenState extends State<TerminalScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        widget.active &&
+        widget.tabId != null) {
+      NotifyService.clear(widget.tabId!);
+    }
     if (state == AppLifecycleState.resumed && !_isLocal) {
       // Al volver a primer plano, fuerza un repintado para mostrar el estado
       // real (el overlay de reconexión si la sesión cayó mientras en background).
@@ -585,6 +608,9 @@ class TerminalScreenState extends State<TerminalScreen>
         sendCmd('tmux new -A -s hssh$inner', 300);
       } else if (cmd.isNotEmpty) {
         sendCmd(cmd, 300);
+        // Si el comando de arranque entra a algún sitio (p. ej. `pct enter
+        // 110` desde la vista Proxmox), el SFTP ya sabe dónde estás
+        _trackJump(cmd);
       }
     } catch (e) {
       _writeInfo('\r\n[${humanizeSshError(e)}]\r\n');
@@ -678,9 +704,26 @@ class TerminalScreenState extends State<TerminalScreen>
     }
   }
 
+  // Una sesión pide atención: notificación solo si no la estás mirando
+  void _attention(String? msg) {
+    final tab = widget.tabId;
+    if (tab == null || _isLocal) return;
+    final watching = NotifyService.appInForeground &&
+        widget.active &&
+        TabsHub.instance.showing;
+    if (watching) return;
+    final body = (msg == null || msg.trim().isEmpty)
+        ? (Tr.es ? '🔔 Pide atención' : '🔔 Needs attention')
+        : msg.trim();
+    NotifyService.notify(tab, widget.host.name, body);
+  }
+
   @override
   void didUpdateWidget(covariant TerminalScreen old) {
     super.didUpdateWidget(old);
+    if (widget.active && !old.active && widget.tabId != null) {
+      NotifyService.clear(widget.tabId!);
+    }
     // Al volver a esta pestaña, aplicar en el acto lo acumulado.
     if (widget.active && !old.active) _flush();
   }
@@ -1182,7 +1225,7 @@ class TerminalScreenState extends State<TerminalScreen>
     if (_client == null) return;
     if (_remoteStack.isEmpty) {
       Navigator.push(context,
-          MaterialPageRoute(builder: (_) => SftpScreen(client: _client!)));
+          MaterialPageRoute(builder: (_) => SftpScreen(client: _client!, favKey: widget.host.hostname)));
       return;
     }
     final here = _remoteStack.last;
@@ -1234,7 +1277,7 @@ class TerminalScreenState extends State<TerminalScreen>
                 Navigator.push(
                     context,
                     MaterialPageRoute(
-                        builder: (_) => SftpScreen(client: _client!)));
+                        builder: (_) => SftpScreen(client: _client!, favKey: widget.host.hostname)));
               },
             ),
             const SizedBox(height: 10),
@@ -1250,91 +1293,11 @@ class TerminalScreenState extends State<TerminalScreen>
   // propio contenedor con hostname -I.
   Future<void> _sftpToLxc(int id) async {
     if (_client == null) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text('${Tr.es ? 'Resolviendo la IP del LXC' : 'Resolving the IP of LXC'} $id…'),
-      duration: const Duration(milliseconds: 1200),
-    ));
-    try {
-      String? ip;
-      final cfg = utf8.decode(
-          await _client!.run('pct config $id 2>/dev/null'),
-          allowMalformed: true);
-      ip = RegExp(r'ip=(\d+\.\d+\.\d+\.\d+)').firstMatch(cfg)?.group(1);
-      if (ip == null) {
-        final out = utf8.decode(
-            await _client!.run('pct exec $id -- hostname -I 2>/dev/null'),
-            allowMalformed: true);
-        ip = RegExp(r'(\d+\.\d+\.\d+\.\d+)').firstMatch(out)?.group(1);
-      }
-      if (ip == null) {
-        throw Exception('no IP in the config and no answer from the container');
-      }
-      if (!mounted) return;
-      await _sftpTo((user: 'root', host: ip, port: 22));
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('${Tr.es ? 'No se pudo resolver el LXC' : 'Could not resolve LXC'} $id: $e'),
-      ));
-    }
+    await openLxcSftp(context, _client!, id);
   }
 
-  Future<void> _sftpTo(({String user, String host, int port}) t) async {
-    // Si coincide con un host guardado, se usa tal cual (sus credenciales);
-    // si no, se pide la contraseña y se monta una conexión temporal.
-    final hosts = await StorageService.getHosts();
-    final idx = hosts.indexWhere((h) =>
-        h.hostname == t.host && h.port == t.port && h.username == t.user);
-    if (!mounted) return;
-    if (idx >= 0) {
-      Navigator.push(context,
-          MaterialPageRoute(builder: (_) => SftpScreen(host: hosts[idx])));
-      return;
-    }
-    final pwCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kCard,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        title: Text('SFTP ${Tr.es ? 'a' : 'to'} ${t.user}@${t.host}',
-            style: const TextStyle(color: kTextPri, fontSize: 16)),
-        content: TextField(
-          controller: pwCtrl,
-          obscureText: true,
-          autofocus: true,
-          style: const TextStyle(color: kTextPri),
-          decoration: InputDecoration(labelText: tr('Password')),
-          onSubmitted: (_) => Navigator.pop(ctx, true),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(tr('Cancel'), style: TextStyle(color: kTextSec)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(tr('Connect'),
-                style:
-                    TextStyle(color: kAccent, fontWeight: FontWeight.w600)),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    final temp = Host(
-      name: '${t.user}@${t.host}',
-      hostname: t.host,
-      port: t.port,
-      username: t.user,
-    );
-    if (pwCtrl.text.isNotEmpty) {
-      await StorageService.savePassword(temp.id, pwCtrl.text);
-    }
-    if (!mounted) return;
-    Navigator.push(context,
-        MaterialPageRoute(builder: (_) => SftpScreen(host: temp)));
-  }
+  Future<void> _sftpTo(({String user, String host, int port}) t) =>
+      openSftpTo(context, t);
 
   Future<void> _openSnippets() async {
     final cmd = await Navigator.push<String>(

@@ -12,6 +12,7 @@ import 'services/i18n.dart';
 import 'services/term_themes.dart';
 import 'services/ssh_keepalive_service.dart';
 import 'services/storage_service.dart';
+import 'services/notify_service.dart';
 
 // Paleta Termius
 const kBg        = Color(0xFF0A0E1A);
@@ -41,6 +42,7 @@ Future<void> main() async {
   await TermThemes.load();
   SshKeepaliveService.init();
   StorageService.getHideRecents().then(StorageService.applyHideRecents);
+  await NotifyService.init();
   runApp(const HomelabSshApp());
 }
 
