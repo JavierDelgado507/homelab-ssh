@@ -265,7 +265,8 @@ class TerminalScreenState extends State<TerminalScreen>
       final s = _lineBuf.toString();
       _lineBuf.clear();
       if (s.isNotEmpty) _lineBuf.write(s.substring(0, s.length - 1));
-    } else if (data.length == 1 && data.codeUnitAt(0) >= 0x20) {
+    } else if (data.isNotEmpty && data.codeUnits.every((c) => c >= 0x20)) {
+      // Gboard puede mandar una palabra entera de golpe
       _lineBuf.write(data);
     } else {
       _lineBuf.clear();
@@ -273,11 +274,34 @@ class TerminalScreenState extends State<TerminalScreen>
     _updateSuggestions();
   }
 
+  // La orden tal como se ve en pantalla (línea del cursor + las que la
+  // continúan por ajuste), sin el prompt. Cubre lo que el rastreo de
+  // pulsaciones no ve: historial con ↑, tabulador, autocompletado de Gboard.
+  // Se llama ANTES de mandar el Enter, así que la línea aún es la orden.
+  String? _screenCommand() {
+    if (_terminal.isUsingAltBuffer) return null;
+    final buf = _terminal.buffer;
+    final y = buf.absoluteCursorY;
+    if (y < 0 || y >= buf.lines.length) return null;
+    var start = y;
+    while (start > 0 && buf.lines[start].isWrapped) {
+      start--;
+    }
+    final text = [for (var i = start; i <= y; i++) buf.lines[i].getText()]
+        .join();
+    final m = RegExp(r'^[^#$%>❯]*?[#$%>❯] ').firstMatch(text);
+    if (m == null) return null;
+    final cmd = text.substring(m.end).trim();
+    return cmd.isEmpty ? null : cmd;
+  }
+
   void _commitLine() {
-    final cmd = _lineBuf.toString().trim();
+    final typed = _lineBuf.toString().trim();
+    final cmd = _screenCommand() ?? typed;
     _clearLineBuf();
     if (cmd.isEmpty) return;
     _trackJump(cmd);
+    if (typed.isEmpty) return; // al historial solo lo tecleado de verdad
     if (cmd.length < 3) return;
     final h = _cmdHistory ??= [];
     h.remove(cmd);
@@ -341,6 +365,7 @@ class TerminalScreenState extends State<TerminalScreen>
     _fontSaveTimer?.cancel();
     _reconnectTimer?.cancel();
     _flushTimer?.cancel();
+    _repeatTimer?.cancel();
     _stopAutoScroll();
     _stopFling();
     WidgetsBinding.instance.removeObserver(this);
@@ -721,7 +746,11 @@ class TerminalScreenState extends State<TerminalScreen>
   }
 
   void _sendKey(TermKey key) {
-    _clearLineBuf(); // flechas/Esc/etc. desalinean la línea rastreada
+    if (key.seq == kKeyEnter && !_altActive && !_ctrlActive) {
+      _commitLine(); // el ↵ de la barra también ejecuta la orden
+    } else {
+      _clearLineBuf(); // flechas/Esc/etc. desalinean la línea rastreada
+    }
     String seq = key.seq;
     // Shift+Tab: independientemente del botón pulsado, si SHIFT activo + TAB
     if (_shiftActive && seq == kKeyTab) seq = kKeyShTab;
@@ -746,12 +775,39 @@ class TerminalScreenState extends State<TerminalScreen>
   void _copySelectionJoined() {
     final sel = _terminalController.selection;
     if (sel == null) return;
-    final text = _terminal.buffer
-        .getText(sel)
-        .split('\n')
-        .map((l) => l.trim())
-        .where((l) => l.isNotEmpty)
-        .join(' ');
+    final rows = _terminal.buffer.getText(sel).split('\n');
+    final width = _terminal.viewWidth;
+    final out = StringBuffer();
+    // La primera fila puede empezar a mitad: contar las columnas de antes
+    var prevOffset = sel.normalized.begin.x;
+    var prevRaw = '';
+    var gap = false; // fila vacía entre medias: ahí nunca se pega
+    for (final raw in rows) {
+      final l = raw.trim();
+      if (l.isEmpty) {
+        gap = true;
+        continue;
+      }
+      if (out.isNotEmpty) {
+        // Sin espacio si la fila anterior llegaba al borde (texto partido
+        // por anchura) o acababa en un enlace a medias y esta sigue sin
+        // espacios: los enlaces largos (p. ej. el login de Claude) se
+        // dibujan fila a fila y antes salían con espacios dentro.
+        final prevLen = prevOffset + prevRaw.trimRight().length;
+        final full = !gap && prevLen >= width - 1;
+        final urlCut = !gap &&
+            prevLen >= width * 0.6 &&
+            RegExp(r'https?://\S+$').hasMatch(out.toString()) &&
+            RegExp(r'^[\w\-._~:/?#\[\]@!$&()*+,;=%]+$').hasMatch(l.split(' ').first) &&
+            !l.startsWith('http');
+        if (!full && !urlCut) out.write(' ');
+      }
+      if (out.isNotEmpty) prevOffset = 0;
+      out.write(l);
+      prevRaw = raw;
+      gap = false;
+    }
+    final text = out.toString();
     Clipboard.setData(ClipboardData(text: text));
     _terminalController.clearSelection();
     ScaffoldMessenger.of(context)
@@ -1212,9 +1268,33 @@ class TerminalScreenState extends State<TerminalScreen>
   }
 
   // ── Widgets ────────────────────────────────────────────────────────────────
+  // Teclas que se repiten al mantenerlas pulsadas (como en un teclado físico)
+  static const _repeatable = {
+    kKeyUp, kKeyDown, kKeyLeft, kKeyRight, kKeyBs, kKeyDel, kKeyPgUp, kKeyPgDown,
+  };
+  Timer? _repeatTimer;
+
+  void _startRepeat(TermKey key) {
+    _repeatTimer?.cancel();
+    _sendKey(key);
+    _repeatTimer = Timer.periodic(
+        const Duration(milliseconds: 60), (_) => _sendKey(key));
+  }
+
+  void _stopRepeat() {
+    _repeatTimer?.cancel();
+    _repeatTimer = null;
+  }
+
   Widget _keyBtn(TermKey key, {Color? labelColor}) {
+    final repeat = _repeatable.contains(key.seq);
     return GestureDetector(
       onTap: () => _sendKey(key),
+      // Pulsación larga = repetición (onLongPress no salta al deslizar la
+      // fila, así que hacer scroll de la barra no manda teclas).
+      onLongPressStart: repeat ? (_) => _startRepeat(key) : null,
+      onLongPressEnd: repeat ? (_) => _stopRepeat() : null,
+      onLongPressCancel: repeat ? _stopRepeat : null,
       child: Container(
         constraints: const BoxConstraints(minWidth: 36),
         height: 32,

@@ -186,9 +186,11 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   }
 
   TextEditingValue get _initEditingState => widget.deleteDetection
+      // Relleno más largo (antes 2): si llegan varios borrados antes de
+      // reponerlo, el teclado aún tiene algo que borrar y no se pierden.
       ? const TextEditingValue(
-          text: '  ',
-          selection: TextSelection.collapsed(offset: 2),
+          text: '        ',
+          selection: TextSelection.collapsed(offset: 8),
         )
       : const TextEditingValue(
           text: '',
@@ -221,14 +223,24 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
     widget.onComposing(null);
 
-    if (_currentEditingState.text.length < _initEditingState.text.length) {
+    // Comparar con el relleno inicial por prefijo común: al mantener ⌫ el
+    // teclado puede borrar varios caracteres (o borrar y escribir) antes de
+    // que llegue el reinicio del relleno. Antes solo se contaba UN borrado
+    // por actualización y el resto se perdía (borrado «lento»).
+    final init = _initEditingState.text;
+    final cur = _currentEditingState.text;
+    var common = 0;
+    while (common < init.length &&
+        common < cur.length &&
+        cur.codeUnitAt(common) == init.codeUnitAt(common)) {
+      common++;
+    }
+    final deleted = init.length - common;
+    for (var i = 0; i < deleted; i++) {
       widget.onDelete();
-    } else {
-      final textDelta = _currentEditingState.text.substring(
-        _initEditingState.text.length,
-      );
-
-      widget.onInsert(textDelta);
+    }
+    if (cur.length > common) {
+      widget.onInsert(cur.substring(common));
     }
 
     // Reset editing state if composing is done
