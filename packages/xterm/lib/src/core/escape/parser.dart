@@ -333,8 +333,14 @@ class EscapeParser {
         return handler.sendSecondaryDeviceAttributes();
       case Ascii.equal:
         return handler.sendTertiaryDeviceAttributes();
+      case null:
+        return handler.sendPrimaryDeviceAttributes();
       default:
-        handler.sendPrimaryDeviceAttributes();
+        // `ESC[?Nc` NO es una pregunta: es la forma del cursor de la consola
+        // Linux (TERM=linux, el que pone `pct enter`). Contestar con el DA
+        // metía `ESC[?1;2c` como si fuera una tecla → nano: «Unknown
+        // sequence» en cada cambio de cursor.
+        return;
     }
   }
 
