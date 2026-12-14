@@ -1,5 +1,7 @@
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
+import 'i18n.dart';
+
 class SshKeepaliveService {
   static int _count = 0;
 
@@ -44,12 +46,16 @@ class SshKeepaliveService {
       await FlutterForegroundTask.startService(
         serviceId: 1001,
         notificationTitle: 'homelab-ssh',
-        notificationText: 'Sesión SSH activa en segundo plano',
+        notificationText: Tr.es
+            ? 'Sesión SSH activa en segundo plano'
+            : 'SSH session active in the background',
       );
     } else {
       await FlutterForegroundTask.updateService(
         notificationTitle: 'homelab-ssh',
-        notificationText: '$_count sesiones SSH activas',
+        notificationText: Tr.es
+            ? '$_count sesiones SSH activas'
+            : '$_count SSH sessions active',
       );
     }
   }
@@ -61,7 +67,9 @@ class SshKeepaliveService {
     } else {
       await FlutterForegroundTask.updateService(
         notificationTitle: 'homelab-ssh',
-        notificationText: '$_count sesión${_count > 1 ? 'es' : ''} SSH activa${_count > 1 ? 's' : ''}',
+        notificationText: _count > 1
+            ? (Tr.es ? '$_count sesiones SSH activas' : '$_count SSH sessions active')
+            : (Tr.es ? '1 sesión SSH activa' : '1 SSH session active'),
       );
     }
   }

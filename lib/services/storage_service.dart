@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../models/host.dart';
 import '../models/ssh_key.dart';
@@ -128,6 +129,23 @@ class StorageService {
 
   static Future<void> setAppLock(bool enabled) =>
       _storage.write(key: 'app_lock', value: enabled ? '1' : '0');
+
+  // ── Ocultar la app en recientes / bloquear capturas (FLAG_SECURE) ────────
+  static const _secureCh = MethodChannel('hssh/secure');
+
+  static Future<bool> getHideRecents() async =>
+      (await _storage.read(key: 'hide_recents')) == '1';
+
+  static Future<void> setHideRecents(bool on) async {
+    await _storage.write(key: 'hide_recents', value: on ? '1' : '0');
+    await applyHideRecents(on);
+  }
+
+  static Future<void> applyHideRecents(bool on) async {
+    try {
+      await _secureCh.invokeMethod('setSecure', on);
+    } catch (_) {}
+  }
 
   // ── Volcado completo (para exportar/importar copias de seguridad) ──────────
   static Future<Map<String, String>> dumpAll() => _storage.readAll();

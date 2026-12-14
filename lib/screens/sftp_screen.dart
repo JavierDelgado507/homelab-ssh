@@ -45,6 +45,11 @@ class _SftpScreenState extends State<SftpScreen> {
 
   @override
   void dispose() {
+    // Cerrar el canal SFTP: abierto desde un terminal, quedaba vivo en el
+    // servidor hasta cerrar la pestaña (uno por cada vez que se abría).
+    if (_initialized) {
+      try { _sftp.close(); } catch (_) {}
+    }
     _ownConn?.close();
     super.dispose();
   }
@@ -230,6 +235,35 @@ class _SftpScreenState extends State<SftpScreen> {
     if (localPath == null) return;
 
     final remotePath = _remotePath(picked.name);
+    // Ya existe: preguntar antes de machacarlo
+    if (_items.any((i) => i.filename == picked.name)) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: kCard,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Text(tr('File already exists'),
+              style: const TextStyle(color: kTextPri, fontSize: 16)),
+          content: Text(
+              Tr.es
+                  ? '«${picked.name}» ya está en esta carpeta. ¿Reemplazarlo?'
+                  : '"${picked.name}" is already in this folder. Replace it?',
+              style: const TextStyle(color: kTextSec)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(tr('Cancel'), style: const TextStyle(color: kTextSec)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(tr('Replace'), style: const TextStyle(color: kError)),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
     final local = File(localPath);
     final total = await local.length();
     _showProgress('${Tr.es ? 'Subiendo' : 'Uploading'} ${picked.name}');
@@ -339,8 +373,8 @@ class _SftpScreenState extends State<SftpScreen> {
             style: const TextStyle(color: kTextPri)),
         content: Text(
           Tr.es
-              ? '¿Eliminar "${item.filename}"?${isDir ? ' (solo si está vacía)' : ''}'
-              : 'Delete "${item.filename}"?${isDir ? ' (only if empty)' : ''}',
+              ? '¿Eliminar "${item.filename}"?'
+              : 'Delete "${item.filename}"?',
           style: const TextStyle(color: kTextSec),
         ),
         actions: [
@@ -356,16 +390,73 @@ class _SftpScreenState extends State<SftpScreen> {
       ),
     );
     if (ok != true) return;
+    final path = _remotePath(item.filename);
     try {
       if (isDir) {
-        await _sftp.rmdir(_remotePath(item.filename));
+        await _sftp.rmdir(path);
       } else {
-        await _sftp.remove(_remotePath(item.filename));
+        await _sftp.remove(path);
       }
       await _listDir(_currentPath);
     } catch (e) {
-      _snack('Error: $e', error: true);
+      if (!isDir) {
+        _snack('Error: $e', error: true);
+        return;
+      }
+      // Carpeta con contenido: segunda confirmación, explícita
+      if (!mounted) return;
+      final all = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: kCard,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Text(tr('Folder not empty'),
+              style: const TextStyle(color: kError, fontSize: 16)),
+          content: Text(
+              Tr.es
+                  ? '«${item.filename}» tiene contenido. ¿Borrar la carpeta y TODO lo que hay dentro? No se puede deshacer.'
+                  : '"${item.filename}" is not empty. Delete the folder and EVERYTHING inside? This cannot be undone.',
+              style: const TextStyle(color: kTextSec)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(tr('Cancel'), style: const TextStyle(color: kTextSec)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(tr('Delete all'), style: const TextStyle(color: kError)),
+            ),
+          ],
+        ),
+      );
+      if (all != true) return;
+      _showProgress('${tr('Deleting')} ${item.filename}');
+      try {
+        await _deleteTree(path);
+        _hideProgress();
+        await _listDir(_currentPath);
+      } catch (e2) {
+        _hideProgress();
+        _snack('Error: $e2', error: true);
+        await _listDir(_currentPath);
+      }
     }
+  }
+
+  // Borrado recursivo. Los enlaces simbólicos se borran como enlace (listdir
+  // no los sigue): nunca se entra en lo que apuntan.
+  Future<void> _deleteTree(String dir) async {
+    for (final e in await _sftp.listdir(dir)) {
+      if (e.filename == '.' || e.filename == '..') continue;
+      final p = '$dir/${e.filename}';
+      if (e.attr.isDirectory) {
+        await _deleteTree(p);
+      } else {
+        await _sftp.remove(p);
+      }
+    }
+    await _sftp.rmdir(dir);
   }
 
   void _showItemMenu(SftpName item) {
@@ -464,7 +555,15 @@ class _SftpScreenState extends State<SftpScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    // Atrás de Android: sube de carpeta; en la raíz del recorrido, sale
+    return PopScope(
+      canPop: _pathStack.length <= 1,
+      onPopInvoked: (didPop) {
+        if (didPop || _pathStack.length <= 1) return;
+        _pathStack.removeLast();
+        _listDir(_pathStack.last);
+      },
+      child: Scaffold(
       backgroundColor: kBg,
       appBar: AppBar(
         backgroundColor: kSurface,
@@ -592,6 +691,7 @@ class _SftpScreenState extends State<SftpScreen> {
                     );
                   },
                 ),
+    ),
     );
   }
 }

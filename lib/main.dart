@@ -40,6 +40,7 @@ Future<void> main() async {
   await Tr.load();
   await TermThemes.load();
   SshKeepaliveService.init();
+  StorageService.getHideRecents().then(StorageService.applyHideRecents);
   runApp(const HomelabSshApp());
 }
 

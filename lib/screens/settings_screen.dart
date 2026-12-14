@@ -25,10 +25,14 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _appLock = false;
+  bool _hideRecents = false;
 
   @override
   void initState() {
     super.initState();
+    StorageService.getHideRecents().then((v) {
+      if (mounted) setState(() => _hideRecents = v);
+    });
     StorageService.getAppLock().then((v) {
       if (mounted) setState(() => _appLock = v);
     });
@@ -37,6 +41,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _snack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _setHideRecents(bool on) async {
+    await StorageService.setHideRecents(on);
+    if (mounted) setState(() => _hideRecents = on);
   }
 
   Future<void> _clearHistory() async {
@@ -359,6 +368,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: _appLock,
               activeColor: kAccent,
               onChanged: _toggleAppLock,
+            ),
+          ),
+          _tile(
+            Icons.visibility_off_outlined,
+            kAccent,
+            tr('Hide in recent apps'),
+            tr('Blank preview in the app switcher; also blocks screenshots'),
+            () => _setHideRecents(!_hideRecents),
+            trailing: Switch(
+              value: _hideRecents,
+              activeColor: kAccent,
+              onChanged: _setHideRecents,
             ),
           ),
           _tile(

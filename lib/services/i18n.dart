@@ -226,4 +226,12 @@ const _es = <String, String>{
   'Host in use': 'Host en uso',
   'These hosts connect through it; change them first:': 'Estos hosts saltan a través de él; cámbialos antes:',
   'The jump host of this host no longer exists. Edit it.': 'El host de salto de este host ya no existe. Edítalo.',
+  'Folder not empty': 'Carpeta con contenido',
+  'Delete all': 'Borrar todo',
+  'Deleting': 'Borrando',
+  'File already exists': 'El fichero ya existe',
+  'Replace': 'Reemplazar',
+  'Hide in recent apps': 'Ocultar en apps recientes',
+  'Blank preview in the app switcher; also blocks screenshots':
+      'Miniatura en blanco en la multitarea; también impide capturas',
 };

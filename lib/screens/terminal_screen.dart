@@ -506,6 +506,15 @@ class TerminalScreenState extends State<TerminalScreen>
     final h = widget.host;
     _setStatus(false, tr('Connecting…'));
     _writeInfo('Connecting to ${h.username}@${h.hostname}:${h.port}…\r\n');
+    // Soltar la conexión anterior (al reconectar se quedaba colgada). Se
+    // anula _socket/_session ANTES de cerrar para que sus avisos de cierre
+    // no se confundan con la conexión nueva (ver guardas de identidad).
+    final oldSession = _session, oldClient = _client;
+    _session = null;
+    _client = null;
+    _socket = null;
+    try { oldSession?.close(); } catch (_) {}
+    try { oldClient?.close(); } catch (_) {}
     _closeJumpClients();
     try {
       final conn = await SshConnectService.connect(
@@ -517,9 +526,10 @@ class TerminalScreenState extends State<TerminalScreen>
       _socket = socket;
       _client = conn.client;
       _jumpClients.addAll(conn.jumpClients);
-      _session = await _client!.shell(
+      final session = await _client!.shell(
         pty: SSHPtyConfig(type: 'xterm-256color', width: _cols, height: _rows),
       );
+      _session = session;
       _session!.stdout
           .cast<List<int>>()
           .transform(const Utf8Decoder(allowMalformed: true))
@@ -530,7 +540,7 @@ class TerminalScreenState extends State<TerminalScreen>
           .listen(_feed);
       // session.done: cierre limpio del shell (exit, etc.) → no se reintenta
       _session!.done.then((_) {
-        if (_userClosed) return;
+        if (_userClosed || !identical(_session, session)) return;
         _writeInfo('\r\n[Session closed]\r\n');
         _closeJumpClients();
         _remoteStack.clear();
@@ -538,14 +548,14 @@ class TerminalScreenState extends State<TerminalScreen>
       });
       // socket.done: cierre TCP (corte de red, servidor reiniciado, etc.)
       socket.done.then((_) {
-        if (_userClosed) return;
+        if (_userClosed || !identical(_socket, socket)) return;
         _writeInfo('\r\n[TCP connection closed]\r\n');
         _closeJumpClients();
         _setStatus(false, tr('Disconnected'));
         _socket = null;
         _scheduleReconnect();
       }).catchError((_) {
-        if (_userClosed) return;
+        if (_userClosed || !identical(_socket, socket)) return;
         _writeInfo('\r\n[Network error]\r\n');
         _closeJumpClients();
         _setStatus(false, tr('Network error'));
