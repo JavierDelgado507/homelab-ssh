@@ -9,7 +9,8 @@ import '../services/i18n.dart';
 
 /// Editor sencillo de ficheros de texto por SFTP (configs, compose, scripts),
 /// para no pelearse con nano en la pantalla del móvil. Guarda sobre el mismo
-/// fichero (conserva dueño y permisos). Límite 1 MB y solo texto UTF-8.
+/// fichero (conserva dueño y permisos), con copia previa por si se corta
+/// (ver `_writeSafely`). Límite 1 MB y solo texto UTF-8.
 class SftpEditorScreen extends StatefulWidget {
   final SftpClient sftp;
   final String path;
@@ -54,8 +55,16 @@ class _SftpEditorScreenState extends State<SftpEditorScreen> {
         throw Exception(tr('File too large to edit here (max 1 MB)'));
       }
       final f = await widget.sftp.open(widget.path);
-      final bytes = await f.readBytes();
-      await f.close();
+      final Uint8List bytes;
+      try {
+        // tope también al leer: hay servidores que no dan el tamaño en stat
+        bytes = await f.readBytes(length: SftpEditorScreen.maxBytes + 1);
+      } finally {
+        await f.close();
+      }
+      if (bytes.length > SftpEditorScreen.maxBytes) {
+        throw Exception(tr('File too large to edit here (max 1 MB)'));
+      }
       if (bytes.contains(0)) {
         throw Exception(tr('This looks like a binary file'));
       }
@@ -80,18 +89,82 @@ class _SftpEditorScreenState extends State<SftpEditorScreen> {
     }
   }
 
+  /// Guardado que no deja el fichero vacío si se corta a mitad:
+  /// 1) copia completa en `.<nombre>.homelab-ssh~` junto al fichero (si eso falla,
+  ///    p. ej. disco lleno, el original no se ha tocado);
+  /// 2) se escribe sobre el original, como antes: mismo inodo, dueño, permisos
+  ///    y enlaces (no rompe ficheros montados sueltos en contenedores Docker);
+  /// 3) se comprueba el tamaño y se borra la copia. Si el paso 2 falla, la copia
+  ///    se queda y el error dice dónde está.
+  /// Si no se puede crear la copia (carpeta sin permiso de escritura), se guarda
+  /// directamente, como hacía antes.
+  Future<void> _writeSafely(Uint8List bytes) async {
+    final slash = widget.path.lastIndexOf('/');
+    final dir = slash < 0 ? '' : widget.path.substring(0, slash + 1);
+    final copy = '$dir.$_name.homelab-ssh~';
+
+    var haveCopy = false;
+    SftpFile? c;
+    try {
+      c = await widget.sftp.open(copy,
+          mode: SftpFileOpenMode.create |
+              SftpFileOpenMode.write |
+              SftpFileOpenMode.truncate);
+    } catch (_) {
+      c = null; // sin permiso en la carpeta: se guarda sin copia
+    }
+    if (c != null) {
+      try {
+        await c.writeBytes(bytes);
+        haveCopy = true;
+      } catch (e) {
+        // no cabe o se cortó: el original sigue intacto
+        try {
+          await widget.sftp.remove(copy);
+        } catch (_) {}
+        throw Exception('${Tr.es ? 'no se ha tocado el fichero' : 'the file was not touched'}: $e');
+      } finally {
+        try {
+          await c.close();
+        } catch (_) {}
+      }
+    }
+
+    try {
+      final f = await widget.sftp.open(
+        widget.path,
+        mode: SftpFileOpenMode.write | SftpFileOpenMode.truncate,
+      );
+      try {
+        await f.writeBytes(bytes);
+      } finally {
+        await f.close();
+      }
+      final st = await widget.sftp.stat(widget.path);
+      if (st.size != null && st.size != bytes.length) {
+        throw Exception('${Tr.es ? 'tamaño distinto tras guardar' : 'size mismatch after saving'} '
+            '(${st.size} ≠ ${bytes.length})');
+      }
+    } catch (e) {
+      if (haveCopy) {
+        throw Exception('$e — ${Tr.es ? 'tu versión está a salvo en' : 'your version is safe in'} $copy');
+      }
+      rethrow;
+    }
+    if (haveCopy) {
+      try {
+        await widget.sftp.remove(copy);
+      } catch (_) {}
+    }
+  }
+
   Future<void> _save() async {
     if (_saving) return;
     setState(() => _saving = true);
     try {
       var text = _ctrl.text;
       if (_crlf) text = text.replaceAll('\n', '\r\n');
-      final f = await widget.sftp.open(
-        widget.path,
-        mode: SftpFileOpenMode.write | SftpFileOpenMode.truncate,
-      );
-      await f.writeBytes(Uint8List.fromList(utf8.encode(text)));
-      await f.close();
+      await _writeSafely(Uint8List.fromList(utf8.encode(text)));
       _original = _ctrl.text;
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(

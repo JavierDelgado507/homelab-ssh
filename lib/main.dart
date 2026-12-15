@@ -42,6 +42,7 @@ Future<void> main() async {
   await TermThemes.load();
   SshKeepaliveService.init();
   StorageService.getHideRecents().then(StorageService.applyHideRecents);
+  StorageService.purgeOrphanPasswords(); // en segundo plano, no retrasa el arranque
   await NotifyService.init();
   runApp(const HomelabSshApp());
 }

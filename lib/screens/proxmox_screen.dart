@@ -86,18 +86,22 @@ class _ProxmoxScreenState extends State<ProxmoxScreen> {
   Future<(int, String)> _exec(String cmd) async {
     await _ensureConn();
     final session = await _client!.execute(cmd);
-    final out = StringBuffer();
-    final a = session.stdout
-        .cast<List<int>>()
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .forEach(out.write);
-    final b = session.stderr
-        .cast<List<int>>()
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .forEach(out.write);
-    await Future.wait([a, b]);
-    await session.done;
-    return (session.exitCode ?? -1, out.toString());
+    try {
+      final out = StringBuffer();
+      final a = session.stdout
+          .cast<List<int>>()
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .forEach(out.write);
+      final b = session.stderr
+          .cast<List<int>>()
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .forEach(out.write);
+      await Future.wait([a, b]);
+      await session.done;
+      return (session.exitCode ?? -1, out.toString());
+    } finally {
+      session.close(); // si algo falla a mitad, el canal no se queda abierto
+    }
   }
 
   Future<void> _load() async {

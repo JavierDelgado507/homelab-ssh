@@ -32,6 +32,27 @@ class StorageService {
   static Future<void> deletePassword(String hostId) =>
       _storage.delete(key: 'pw_$hostId');
 
+  /// Borra las contraseñas que no son de ningún host guardado (las del SFTP
+  /// rápido de un LXC hasta la 6.17.0 se quedaban huérfanas). Si la lista de
+  /// hosts no se puede leer o está vacía no toca nada, por prudencia.
+  static Future<void> purgeOrphanPasswords() async {
+    try {
+      final raw = await _storage.read(key: 'hosts');
+      if (raw == null) return;
+      final ids = (jsonDecode(raw) as List)
+          .map((e) => (e as Map<String, dynamic>)['id'] as String?)
+          .whereType<String>()
+          .toSet();
+      if (ids.isEmpty) return;
+      final all = await _storage.readAll();
+      for (final k in all.keys) {
+        if (k.startsWith('pw_') && !ids.contains(k.substring(3))) {
+          await _storage.delete(key: k);
+        }
+      }
+    } catch (_) {}
+  }
+
   static Future<List<SshKey>> getKeys() async {
     final raw = await _storage.read(key: 'keys');
     if (raw == null) return [];

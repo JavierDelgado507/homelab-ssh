@@ -1,5 +1,5 @@
 /// Versión visible de la app. Mantener en sintonía con pubspec.yaml.
-const kAppVersion = '6.17.0';
+const kAppVersion = '6.17.1';
 
 /// Repo público, para «Acerca de» y el comprobador de actualizaciones.
 const kRepoOwner = 'JavierDelgado507';
